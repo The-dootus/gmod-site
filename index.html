@@ -26,7 +26,7 @@ button.b{background:var(--accent);color:var(--bg);border:0;border-radius:4px;pad
 button.b:disabled{opacity:.6}button.l{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;padding:0 6px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .center{max-width:340px;margin:12vh auto}.center form{display:flex;flex-direction:column;gap:12px}
-.note{color:var(--mute);font-size:13px}.hide{display:none!important}
+.note{color:var(--mute);font-size:13px}.hide{display:none!important}.busy{opacity:.55;pointer-events:none}
 </style></head><body><main>
 <section id="login" class="center hide"><h1>V&amp;B Entertainment Profits Ledger</h1><p class="note">Sign in to view records.</p>
 <div class="panel"><form id="lf"><label>Username<input name="u" autocomplete="username" required></label>
@@ -40,7 +40,7 @@ button.b:disabled{opacity:.6}button.l{background:none;border:0;color:var(--accen
 
 <div id="t-ov"><div class="stats" id="owed"></div>
 <div class="stats" id="stats"></div><div class="panel tw"><table id="evt"></table></div>
-<p class="note" id="pnd"></p><p class="note">Gross profit = revenue − shared (recognized) costs. Bisarno takes their percentage of gross profit, before any tax. Net profit = gross profit − this night’s share of tax, and the lawyer takes their percentage of net. Costs not marked recognized are V&B-only: they hit your share immediately, the moment you enter them. Nights with a negative net are marked “Loss”.</p></div>
+<p class="note" id="pnd"></p><p class="note">Gross profit = revenue − shared (recognized) costs. Bisarno takes their percentage of gross profit, before any tax. Net profit = gross profit − this night’s share of tax, and the lawyer takes their percentage of net. Costs not marked recognized are V&B-only: they hit your share immediately, the moment you enter them. Nights with a negative net are marked “Loss”.</p><div id="fees" class="ed"></div></div>
 
 <div id="t-en" class="hide"><div class="panel ed"><form class="row" id="ef"><label>Date<input type="date" name="date" required></label>
 <label>Venue<select name="venue" id="vsel"></select></label><label>Type<select name="type" id="tsel"><option>Revenue</option><option>Expense</option></select></label>
@@ -100,7 +100,7 @@ function render(){const ed=D.me.role==="editor",R=D.report,T=R.totals;$("#who").
  table($("#pr"),["Cycle","Next payment due","Tax","Charged to nights","Not charged (no revenue that cycle)"],R.periods.map(p=>({cells:[p.start+" to "+p.end+(p.current?" (current)":""),p.payDate,money(p.due),money(p.allocated),money(p.unallocated)]})),[2,3,4]);
  table($("#at"),["When (UTC)","Who","Action","Detail"],D.audit.map(a=>({cells:[String(a.at).replace("T"," ").slice(0,19),a.user,a.action,a.detail]})));}
 function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["ov","en","po","tx","ro","hi"].forEach(k=>$("#t-"+k).classList.toggle("hide",k!==t))}
-document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==="ro"&&!RD)ro("roster")});
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==="ro")RD?rRoster():ro("roster")});
 function sub(form,action,build,after){$(form).onsubmit=async ev=>{ev.preventDefault();const b=ev.target.querySelector("button.b");b.disabled=true;try{err();D=await api(action,build(ev.target));ev.target.reset();after&&after(ev.target);render()}catch(x){err(x.message)}b.disabled=false}}
 sub("#ef","addEntry",f=>({entry:{date:f.date.value,venue:f.venue.value,type:f.type.value,amount:f.amount.value.replace(/[$,]/g,""),reason:f.reason.value,recognized:f.rec.checked,note:f.note.value}}),f=>{f.date.value=today();toggle()});
 sub("#pf","addPayout",f=>({payee:f.payee.value,date:f.date.value,amount:f.amount.value.replace(/[$,]/g,""),note:f.note.value}),f=>f.date.value=today());
@@ -110,14 +110,23 @@ $("#tsel").onchange=toggle;
 $("#lf").onsubmit=async ev=>{ev.preventDefault();const b=$("#lb");b.disabled=true;b.textContent="Signing in…";$("#le").textContent="";
  try{const r=await api("login",{username:ev.target.u.value,password:ev.target.p.value});TOKEN=r.token;sessionStorage.setItem("tok",TOKEN);ev.target.p.value="";await boot()}catch(x){$("#le").textContent=x.message}b.disabled=false;b.textContent="Sign in"};
 $("#out").onclick=async()=>{await api("logout").catch(()=>{});signOut()};
-async function boot(){try{D=await api("data");show("app");render();document.querySelectorAll("form[id$=f] input[type=date]").forEach(i=>i.value=today());toggle()}catch(x){show("login");if(x.message&&!/Session/.test(x.message)&&TOKEN)$("#le").textContent=x.message}}
+async function boot(){try{D=await api("data");show("app");render();document.querySelectorAll("form[id$=f] input[type=date]").forEach(i=>i.value=today());toggle();if(D.me.role==="editor")loadFees()}catch(x){show("login");if(x.message&&!/Session/.test(x.message)&&TOKEN)$("#le").textContent=x.message}}
 // ---- Roster console (editors only; reads and writes the crew sheet through the script) ----
-const ro=async(a,x={})=>{try{err();RD=await api(a,x)}catch(e){err(e.message);try{RD=await api("roster")}catch(_){}}if(RD)rRoster()};
-const m0=n=>"$"+(Number(n)||0).toLocaleString();
+let busy=false,editRow=null,ev0={};
+const ro=async(a,x={})=>{if(busy)return;busy=true;$("#rw").classList.add("busy");if(a==="rosterAdd"||a==="rosterRemove"||a==="rosterClose")editRow=null;
+ try{err();RD=await api(a,x)}catch(e){err(e.message);try{RD=await api("roster")}catch(_){}}
+ busy=false;$("#rw").classList.remove("busy");if(RD){rRoster();rFees()}};
+const m0=n=>"$"+(Number(n)||0).toLocaleString(),fee=n=>money(Math.round((Number(n)||0)*100));
 function sel(opts,val,blank,fn,label){const s=el("select");s.setAttribute("aria-label",label);if(blank)s.add(new Option("—",""));opts.forEach(o=>s.add(new Option(o,o)));s.value=val||"";s.onchange=()=>fn(s.value);return s}
 function inp(val,fn,size,label){const i=el("input");i.setAttribute("aria-label",label);i.value=val==null?"":val;if(size)i.size=size;i.onchange=()=>fn(i.value);return i}
 function lab(t,c){const l=el("label",t);l.append(c);return l}
 function bar(...k){const d=el("div");d.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px";d.append(...k);return d}
+async function loadFees(){try{RD=await api("roster");rFees()}catch(e){$("#fees").replaceChildren(el("p","Employee fees unavailable: "+e.message,"note"))}}
+function rFees(){const f=$("#fees");if(!f||!RD)return;const ppl=RD.people.filter(p=>Number(p.pay)>0),tot=RD.people.reduce((a,p)=>a+(Number(p.pay)||0),0),nights=RD.nights||[];
+ const box=(h,sub,head,rows,nums)=>{const d=el("div",null,"panel tw"),t=el("table");d.append(el("strong",h),el("p",sub,"note"),t);table(t,head,rows,nums);return d};
+ f.replaceChildren(el("h2","Employee fees"),
+  box("Current night",(RD.top.format||"No format set")+" · total "+fee(tot),["Name","Title","Fee"],ppl.map(p=>({cells:[p.name||"(open slot)",p.title,fee(p.pay)]})),[2]),
+  box("Closed nights","Fees paid out on each closed night (editors only).",["Night","Format","Total fees","Paid to"],nights.map(n=>({cells:[n.date,n.format,fee(n.total),n.people.map(x=>x.n).join(", ")]})),[2]))}
 function rRoster(){const R=RD,L=R.lists,ppl=R.people.filter(p=>p.name),W=[];
  const medics=ppl.filter(p=>p.role==="On-Duty Medic"),live=medics.filter(p=>["Confirmed","On Scene"].includes(p.attendance)),cash=ppl.filter(p=>p.cash&&p.title.toLowerCase()!=="ceo");
  if(!ppl.some(p=>p.role==="Pit Boss"))W.push("No Pit Boss appointed yet. One must be named before the event starts.");
@@ -132,23 +141,27 @@ function rRoster(){const R=RD,L=R.lists,ppl=R.people.filter(p=>p.name),W=[];
  const upd=()=>{const t=/^Tourney/.test(fm.value),p=t?(+fe.value||0)*(+fi.value||0):0;fe.disabled=fi.disabled=!t;pt.textContent=t?"Pot "+m0(p)+" · Winner payout (50%) "+m0(p/2)+" · Active medics "+live.length:"Entry fee and pot only apply to tournament nights. Active medics "+live.length}
  fm.onchange=fe.oninput=fi.oninput=upd;upd();
  const sv=el("button","Save top section","b");sv.onclick=()=>ro("rosterTop",{format:fm.value,radio:ra.value,fee:fe.value,fighters:fi.value});
- const nw=el("button","Start new event","l");nw.onclick=()=>confirm("Clear everyone’s role, attendance and event pay? Names and titles stay.")&&ro("rosterNew");
+ const nw=el("button","Close night & start new","l");nw.onclick=()=>confirm("Close this night? A copy of the roster is saved as a new tab in the crew sheet and the fees are logged. Then roles, attendance, pay and the fighter count are cleared. Names and titles stay.")&&ro("rosterClose");
  const rl=el("button","Reload from sheet","l");rl.onclick=()=>ro("roster");
  const tp=el("div",null,"panel");tp.append(bar(lab("Event format",fm),lab("Staff radio freq",ra),lab("Entry fee ($)",fe),lab("Total fighters",fi),sv),pt,bar(nw,rl));
  const edit=(p,f)=>ro("rosterEdit",{row:p.row,expect:{title:p.title,name:p.name},fields:f});
  const secs=R.sections.map(s=>{const box=el("div");box.append(el("h2",s));const tw=el("div",null,"panel tw"),t=el("table");tw.append(t);
   const hd=t.createTHead().insertRow();["Title","Name","Role","EMS","Cash","Attendance","Pay ($)","Private note",""].forEach(x=>hd.append(el("th",x)));const b=t.createTBody();
-  R.people.filter(p=>p.section===s).forEach(p=>{const tr=b.insertRow(),c=x=>tr.insertCell().append(x);
-   c(inp(p.title,v=>edit(p,{title:v}),14,"Title"));c(inp(p.name,v=>edit(p,{name:v}),14,"Name"));
+  R.people.filter(p=>p.section===s).forEach(p=>{const tr=b.insertRow(),c=x=>tr.insertCell().append(x),ed=editRow===p.row;let ti,na;
+   if(ed){ti=inp(ev0.title,()=>{},14,"Title");na=inp(ev0.name,()=>{},14,"Name");ti.oninput=()=>ev0.title=ti.value;na.oninput=()=>ev0.name=na.value;c(ti);c(na)}else{c(el("span",p.title));c(el("span",p.name||"—"))}
    c(sel(L.roles,p.role,true,v=>edit(p,{role:v}),"Role"));c(sel(L.ems,p.ems,false,v=>edit(p,{ems:v}),"EMS status"));
    const ck=el("input");ck.type="checkbox";ck.checked=p.cash;ck.setAttribute("aria-label","Handling cash");ck.onchange=()=>edit(p,{cash:ck.checked});c(ck);
    c(sel(L.attend,p.attendance,true,v=>edit(p,{attendance:v}),"Attendance"));c(inp(p.pay,v=>edit(p,{pay:v}),7,"Event pay"));
    const nt=inp(p.note,v=>ro("rosterNote",{name:p.name,note:v}),20,"Private note");nt.disabled=!p.name;c(nt);
-   const rm=el("button","Remove","l");rm.onclick=()=>confirm("Remove "+(p.name||p.title)+" from the roster?")&&ro("rosterRemove",{row:p.row,expect:{title:p.title,name:p.name}});c(rm)});
+   const ac=el("span");
+   if(ed){const sb=el("button","Save","b"),cn=el("button","Cancel","l");sb.onclick=()=>{editRow=null;edit(p,{title:ti.value,name:na.value})};cn.onclick=()=>{editRow=null;rRoster()};ac.append(sb,cn)}
+   else{const eb=el("button","Edit","l");eb.onclick=()=>{editRow=p.row;ev0={title:p.title,name:p.name};rRoster()};
+    const rm=el("button","Remove","l");rm.onclick=()=>confirm("Remove "+(p.name||p.title)+" from the roster?")&&ro("rosterRemove",{row:p.row,expect:{title:p.title,name:p.name}});ac.append(eb,rm)}
+   c(ac)});
   const at=inp("",()=>{},14,"New title"),an=inp("",()=>{},14,"New name"),ab=el("button","Add person","b");ab.onclick=()=>ro("rosterAdd",{section:s,title:at.value,name:an.value});
   box.append(tw,bar(lab("Title",at),lab("Name",an),ab));return box});
- const foot=el("div",null,"panel");foot.append(el("strong","Total staff pay: "+m0(R.people.reduce((a,p)=>a+(Number(p.pay)||0),0))));
- const lk=el("a","Open the crew sheet");lk.href=R.url;lk.target="_blank";lk.rel="noopener";lk.className="l";foot.append(" ",lk,el("p","Notes are private to editors. The crew sheet is what everyone else sees.","note"));
+ const foot=el("div",null,"panel");foot.append(el("strong","Total staff pay: "+fee(R.people.reduce((a,p)=>a+(Number(p.pay)||0),0))));
+ const lk=el("a","Open the crew sheet");lk.href=R.url;lk.target="_blank";lk.rel="noopener";lk.className="l";foot.append(" ",lk,el("p","Notes are private to editors. The crew sheet is what everyone else sees. Title and name change through Edit; everything else saves as you change it.","note"));
  $("#rw").replaceChildren(sop,tp,...secs,foot)}
 TOKEN?boot():show("login");
 </script></body></html>

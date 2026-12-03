@@ -35,7 +35,7 @@ button.b:disabled{opacity:.6}button.l{background:none;border:0;color:var(--accen
 
 <section id="app" class="hide">
 <header><h1>V&amp;B Entertainment Profits Ledger</h1><div><span id="who" class="note"></span> <button class="l" id="out">Sign out</button></div></header>
-<nav id="tabs"><button data-t="ov" class="on">Overview</button><button data-t="en">Entries</button><button data-t="po">Payouts</button><button data-t="tx">Taxes</button><button data-t="hi">Change history</button></nav>
+<nav id="tabs"><button data-t="ov" class="on">Overview</button><button data-t="en">Entries</button><button data-t="po">Payouts</button><button data-t="tx">Taxes</button><button data-t="ro" class="ed">Roster</button><button data-t="hi">Change history</button></nav>
 <div class="err" id="ge" role="alert"></div>
 
 <div id="t-ov"><div class="stats" id="owed"></div>
@@ -59,11 +59,13 @@ button.b:disabled{opacity:.6}button.l{background:none;border:0;color:var(--accen
 <p class="note" id="pn"></p></div><h2>Tax schedule</h2><div class="panel tw"><table id="xt"></table></div>
 <h2>Tax cycles</h2><div class="panel tw"><table id="pr"></table></div></div>
 
+<div id="t-ro" class="hide"><div id="rw"></div></div>
+
 <div id="t-hi" class="hide"><div class="panel tw"><table id="at"></table></div></div>
 </section></main>
 <script>
 const SCRIPT_URL="https://script.google.com/macros/s/AKfycbwGFJBVCDIl-f913eo1PcfZh8eymRYyapO-ZkVwRRfEJSsyT8x4UNcRB_84FDBAd1ZJAQ/exec";
-const $=s=>document.querySelector(s);let TOKEN=sessionStorage.getItem("tok"),D=null;
+const $=s=>document.querySelector(s);let TOKEN=sessionStorage.getItem("tok"),D=null,RD=null;
 const money=c=>(c<0?"-":"")+"$"+(Math.abs(c)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const today=()=>new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10);
 const truthy=v=>v===true||String(v).toUpperCase()==="TRUE";
@@ -71,7 +73,7 @@ function el(t,x,c){const e=document.createElement(t);if(x!=null)e.textContent=x;
 function show(id){$("#login").classList.toggle("hide",id!=="login");$("#app").classList.toggle("hide",id!=="app")}
 async function api(action,extra={}){const r=await fetch(SCRIPT_URL,{method:"POST",body:JSON.stringify({action,token:TOKEN,...extra})});const j=await r.json();
  if(j.error){if(j.error==="SESSION"){signOut();throw Error("Session ended. Sign in again.")}throw Error(j.error)}return j}
-function signOut(){TOKEN=null;D=null;sessionStorage.removeItem("tok");show("login")}
+function signOut(){TOKEN=null;D=null;RD=null;sessionStorage.removeItem("tok");show("login")}
 function table(t,head,rows,nums=[]){t.replaceChildren();const h=t.createTHead().insertRow();head.forEach((x,i)=>h.appendChild(el("th",x,nums.includes(i)?"n":"")));
  const b=t.createTBody();rows.forEach(r=>{const tr=b.insertRow();if(r.cls)tr.className=r.cls;r.cells.forEach((c,i)=>{const td=tr.insertCell();c instanceof Node?td.appendChild(c):td.textContent=c;if(nums.includes(i))td.className="n"})});
  if(!rows.length){const td=b.insertRow().insertCell();td.colSpan=head.length;td.textContent="Nothing here yet.";td.className="note"}}
@@ -97,8 +99,8 @@ function render(){const ed=D.me.role==="editor",R=D.report,T=R.totals;$("#who").
  $("#pn").textContent="Tax is paid on weekends every two weeks. A cycle starts on a payment day, and its nights, at every venue, are charged against the next payment, split by revenue. As more nights come in, the cycle’s tax is re-split between them. A new item counts from the cycle it starts in.";
  table($("#pr"),["Cycle","Next payment due","Tax","Charged to nights","Not charged (no revenue that cycle)"],R.periods.map(p=>({cells:[p.start+" to "+p.end+(p.current?" (current)":""),p.payDate,money(p.due),money(p.allocated),money(p.unallocated)]})),[2,3,4]);
  table($("#at"),["When (UTC)","Who","Action","Detail"],D.audit.map(a=>({cells:[String(a.at).replace("T"," ").slice(0,19),a.user,a.action,a.detail]})));}
-function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["ov","en","po","tx","hi"].forEach(k=>$("#t-"+k).classList.toggle("hide",k!==t))}
-document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
+function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));["ov","en","po","tx","ro","hi"].forEach(k=>$("#t-"+k).classList.toggle("hide",k!==t))}
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>{tab(b.dataset.t);if(b.dataset.t==="ro"&&!RD)ro("roster")});
 function sub(form,action,build,after){$(form).onsubmit=async ev=>{ev.preventDefault();const b=ev.target.querySelector("button.b");b.disabled=true;try{err();D=await api(action,build(ev.target));ev.target.reset();after&&after(ev.target);render()}catch(x){err(x.message)}b.disabled=false}}
 sub("#ef","addEntry",f=>({entry:{date:f.date.value,venue:f.venue.value,type:f.type.value,amount:f.amount.value.replace(/[$,]/g,""),reason:f.reason.value,recognized:f.rec.checked,note:f.note.value}}),f=>{f.date.value=today();toggle()});
 sub("#pf","addPayout",f=>({payee:f.payee.value,date:f.date.value,amount:f.amount.value.replace(/[$,]/g,""),note:f.note.value}),f=>f.date.value=today());
@@ -109,5 +111,44 @@ $("#lf").onsubmit=async ev=>{ev.preventDefault();const b=$("#lb");b.disabled=tru
  try{const r=await api("login",{username:ev.target.u.value,password:ev.target.p.value});TOKEN=r.token;sessionStorage.setItem("tok",TOKEN);ev.target.p.value="";await boot()}catch(x){$("#le").textContent=x.message}b.disabled=false;b.textContent="Sign in"};
 $("#out").onclick=async()=>{await api("logout").catch(()=>{});signOut()};
 async function boot(){try{D=await api("data");show("app");render();document.querySelectorAll("form[id$=f] input[type=date]").forEach(i=>i.value=today());toggle()}catch(x){show("login");if(x.message&&!/Session/.test(x.message)&&TOKEN)$("#le").textContent=x.message}}
+// ---- Roster console (editors only; reads and writes the crew sheet through the script) ----
+const ro=async(a,x={})=>{try{err();RD=await api(a,x)}catch(e){err(e.message);try{RD=await api("roster")}catch(_){}}if(RD)rRoster()};
+const m0=n=>"$"+(Number(n)||0).toLocaleString();
+function sel(opts,val,blank,fn,label){const s=el("select");s.setAttribute("aria-label",label);if(blank)s.add(new Option("—",""));opts.forEach(o=>s.add(new Option(o,o)));s.value=val||"";s.onchange=()=>fn(s.value);return s}
+function inp(val,fn,size,label){const i=el("input");i.setAttribute("aria-label",label);i.value=val==null?"":val;if(size)i.size=size;i.onchange=()=>fn(i.value);return i}
+function lab(t,c){const l=el("label",t);l.append(c);return l}
+function bar(...k){const d=el("div");d.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-top:8px";d.append(...k);return d}
+function rRoster(){const R=RD,L=R.lists,ppl=R.people.filter(p=>p.name),W=[];
+ const medics=ppl.filter(p=>p.role==="On-Duty Medic"),live=medics.filter(p=>["Confirmed","On Scene"].includes(p.attendance)),cash=ppl.filter(p=>p.cash&&p.title.toLowerCase()!=="ceo");
+ if(!ppl.some(p=>p.role==="Pit Boss"))W.push("No Pit Boss appointed yet. One must be named before the event starts.");
+ if(!live.length)W.push("No medic confirmed or on scene. At least 1 is required.");
+ medics.filter(p=>p.ems!=="EMS Certed").forEach(p=>W.push(p.name+" is on duty as a medic but is not EMS certified."));
+ if(!ppl.some(p=>p.role==="Door Security"))W.push("No Door Security assigned. Someone must pat down at the door.");
+ if(cash.length)W.push("Cash handlers other than the CEO ("+cash.map(p=>p.name).join(", ")+") must empty their pockets into an ATM before the night starts.");
+ if(/^Tourney/.test(R.top.format)&&(!R.top.fee||!R.top.fighters))W.push("Tournament night: set the entry fee and the number of fighters.");
+ const sop=el("div",null,"panel");sop.append(el("strong","SOP check"));
+ if(W.length){const u=el("ul");W.forEach(x=>u.append(el("li",x)));sop.append(u)}else sop.append(el("p","All checks pass.","note"));
+ const fm=sel(L.formats,R.top.format,false,()=>{},"Event format"),ra=inp(R.top.radio,()=>{},12,"Staff radio frequency"),fe=inp(R.top.fee,()=>{},8,"Entry fee"),fi=inp(R.top.fighters,()=>{},6,"Total fighters"),pt=el("p",null,"note");
+ const upd=()=>{const t=/^Tourney/.test(fm.value),p=t?(+fe.value||0)*(+fi.value||0):0;fe.disabled=fi.disabled=!t;pt.textContent=t?"Pot "+m0(p)+" · Winner payout (50%) "+m0(p/2)+" · Active medics "+live.length:"Entry fee and pot only apply to tournament nights. Active medics "+live.length}
+ fm.onchange=fe.oninput=fi.oninput=upd;upd();
+ const sv=el("button","Save top section","b");sv.onclick=()=>ro("rosterTop",{format:fm.value,radio:ra.value,fee:fe.value,fighters:fi.value});
+ const nw=el("button","Start new event","l");nw.onclick=()=>confirm("Clear everyone’s role, attendance and event pay? Names and titles stay.")&&ro("rosterNew");
+ const rl=el("button","Reload from sheet","l");rl.onclick=()=>ro("roster");
+ const tp=el("div",null,"panel");tp.append(bar(lab("Event format",fm),lab("Staff radio freq",ra),lab("Entry fee ($)",fe),lab("Total fighters",fi),sv),pt,bar(nw,rl));
+ const edit=(p,f)=>ro("rosterEdit",{row:p.row,expect:{title:p.title,name:p.name},fields:f});
+ const secs=R.sections.map(s=>{const box=el("div");box.append(el("h2",s));const tw=el("div",null,"panel tw"),t=el("table");tw.append(t);
+  const hd=t.createTHead().insertRow();["Title","Name","Role","EMS","Cash","Attendance","Pay ($)","Private note",""].forEach(x=>hd.append(el("th",x)));const b=t.createTBody();
+  R.people.filter(p=>p.section===s).forEach(p=>{const tr=b.insertRow(),c=x=>tr.insertCell().append(x);
+   c(inp(p.title,v=>edit(p,{title:v}),14,"Title"));c(inp(p.name,v=>edit(p,{name:v}),14,"Name"));
+   c(sel(L.roles,p.role,true,v=>edit(p,{role:v}),"Role"));c(sel(L.ems,p.ems,false,v=>edit(p,{ems:v}),"EMS status"));
+   const ck=el("input");ck.type="checkbox";ck.checked=p.cash;ck.setAttribute("aria-label","Handling cash");ck.onchange=()=>edit(p,{cash:ck.checked});c(ck);
+   c(sel(L.attend,p.attendance,true,v=>edit(p,{attendance:v}),"Attendance"));c(inp(p.pay,v=>edit(p,{pay:v}),7,"Event pay"));
+   const nt=inp(p.note,v=>ro("rosterNote",{name:p.name,note:v}),20,"Private note");nt.disabled=!p.name;c(nt);
+   const rm=el("button","Remove","l");rm.onclick=()=>confirm("Remove "+(p.name||p.title)+" from the roster?")&&ro("rosterRemove",{row:p.row,expect:{title:p.title,name:p.name}});c(rm)});
+  const at=inp("",()=>{},14,"New title"),an=inp("",()=>{},14,"New name"),ab=el("button","Add person","b");ab.onclick=()=>ro("rosterAdd",{section:s,title:at.value,name:an.value});
+  box.append(tw,bar(lab("Title",at),lab("Name",an),ab));return box});
+ const foot=el("div",null,"panel");foot.append(el("strong","Total staff pay: "+m0(R.people.reduce((a,p)=>a+(Number(p.pay)||0),0))));
+ const lk=el("a","Open the crew sheet");lk.href=R.url;lk.target="_blank";lk.rel="noopener";lk.className="l";foot.append(" ",lk,el("p","Notes are private to editors. The crew sheet is what everyone else sees.","note"));
+ $("#rw").replaceChildren(sop,tp,...secs,foot)}
 TOKEN?boot():show("login");
 </script></body></html>
